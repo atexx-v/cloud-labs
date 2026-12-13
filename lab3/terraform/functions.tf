@@ -136,7 +136,11 @@ resource "aws_lambda_function" "processor" {
   memory_size      = 256
 
   environment {
-    variables = local.db_environment
+    variables = merge(local.db_environment, {
+      RAW_TABLE       = aws_dynamodb_table.raw.name
+      IMAGES_BUCKET   = aws_s3_bucket.images.bucket
+      MAX_IMAGE_BYTES = tostring(var.max_image_bytes)
+    })
   }
 
   vpc_config {
@@ -181,6 +185,9 @@ resource "aws_lambda_function" "history" {
       API_KEY       = random_password.api_key.result
       DEFAULT_LIMIT = tostring(var.history_default_limit)
       MAX_LIMIT     = tostring(var.history_max_limit)
+      RAW_TABLE     = aws_dynamodb_table.raw.name
+      IMAGES_BUCKET = aws_s3_bucket.images.bucket
+      IMAGE_URL_TTL = tostring(var.image_url_ttl)
     })
   }
 

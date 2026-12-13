@@ -67,3 +67,18 @@ variable "db_username" {
   type    = string
   default = "iot_admin"
 }
+
+variable "upload_url_ttl" {
+  type    = number
+  default = 300
+}
+
+variable "image_url_ttl" {
+  type    = number
+  default = 600
+}
+
+variable "max_image_bytes" {
+  type    = number
+  default = 1048576
+}
