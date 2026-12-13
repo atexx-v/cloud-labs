@@ -7,17 +7,23 @@ import pg8000.dbapi
 _connection: Optional[pg8000.dbapi.Connection] = None
 
 
-def connect() -> pg8000.dbapi.Connection:
+def ssl_context():
+    if os.environ.get("DB_SSL", "true").lower() == "false":
+        return None
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+def connect() -> pg8000.dbapi.Connection:
     return pg8000.dbapi.connect(
         host=os.environ["DB_HOST"],
         port=int(os.environ.get("DB_PORT", "5432")),
         database=os.environ["DB_NAME"],
         user=os.environ["DB_USER"],
         password=os.environ["DB_PASSWORD"],
-        ssl_context=context,
+        ssl_context=ssl_context(),
         timeout=5,
     )
 
