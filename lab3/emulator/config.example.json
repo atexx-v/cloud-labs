@@ -1,0 +1,10 @@
+{
+  "url": "https://<api-id>.execute-api.eu-central-1.amazonaws.com/measurements",
+  "api_key": "<ключ із terraform output -raw api_key>",
+  "duration_s": 300,
+  "sensors": [
+    {"sensor_id": "temp-01", "sensor_type": "temperature", "interval_ms": 50, "unit": "C", "lat": 49.8397, "lon": 24.0297},
+    {"sensor_id": "hum-01", "sensor_type": "humidity", "interval_ms": 80, "unit": "%", "lat": 49.8419, "lon": 24.0315},
+    {"sensor_id": "light-01", "sensor_type": "light", "interval_ms": 100, "unit": "lux", "lat": 49.8383, "lon": 24.0221}
+  ]
+}
