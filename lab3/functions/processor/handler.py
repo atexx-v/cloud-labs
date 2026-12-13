@@ -1,8 +1,9 @@
 import json
 import logging
+import os
 from datetime import datetime, timezone
 
-from common import db
+from common import blob, db, nosql
 from common.rules import evaluate, normalize
 from common.validation import parse_utc, validate_measurement
 
@@ -26,6 +27,10 @@ class PoisonMessage(Exception):
     pass
 
 
+class ImageNotReady(Exception):
+    pass
+
+
 def received_at(body: dict, record: dict) -> datetime:
     parsed = parse_utc(body.get("received_at")) if isinstance(body, dict) else None
     if parsed is not None:
@@ -34,6 +39,20 @@ def received_at(body: dict, record: dict) -> datetime:
     if sent:
         return datetime.fromtimestamp(int(sent) / 1000, tz=timezone.utc)
     return datetime.now(timezone.utc)
+
+
+def check_image(message: dict) -> None:
+    bucket = os.environ.get("IMAGES_BUCKET")
+    if not bucket:
+        return
+    key = message["object_key"]
+    if not key.startswith(blob.safe_part(message["sensor_id"]) + "/"):
+        raise PoisonMessage(f"object_key {key!r} не належить датчику {message['sensor_id']}")
+    size = blob.object_size(bucket, key)
+    if size is None:
+        raise ImageNotReady(f"файл {key} ще не завантажено в сховище")
+    if size > int(os.environ.get("MAX_IMAGE_BYTES", "1048576")):
+        raise PoisonMessage(f"файл {key} завеликий: {size} байт")
 
 
 def process(record: dict) -> dict:
@@ -50,9 +69,17 @@ def process(record: dict) -> dict:
     measured_at = parse_utc(message["measured_at"])
     value, unit, unit_problem = normalize(sensor_type, float(message["value"]), message["unit"])
 
+    if sensor_type == "camera":
+        check_image(message)
+
     previous_rows = db.run_query(PREVIOUS_SQL, (message["sensor_id"], measured_at))
     previous = previous_rows[0][0] if previous_rows else None
     delta, is_anomaly, reason = evaluate(sensor_type, value, previous, unit_problem)
+
+    arrived = received_at(body, record)
+    raw_stored = None
+    if nosql.enabled():
+        raw_stored = nosql.store_raw(message, measured_at, record.get("messageId", ""), arrived)
 
     inserted = db.run_query(
         INSERT_SQL,
@@ -71,7 +98,7 @@ def process(record: dict) -> dict:
             reason,
             message.get("object_key"),
             record.get("messageId", ""),
-            received_at(body, record),
+            arrived,
         ),
     )
     return {
@@ -82,6 +109,7 @@ def process(record: dict) -> dict:
         "delta": delta,
         "anomaly": is_anomaly,
         "duplicate": inserted == 0,
+        "raw_stored": raw_stored,
     }
 
 

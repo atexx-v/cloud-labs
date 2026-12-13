@@ -1,6 +1,8 @@
 import math
 import random
+import struct
 import time
+import zlib
 from typing import Callable
 
 
@@ -43,10 +45,40 @@ class LightGenerator:
         return round(value, 2)
 
 
+def make_png(rng: random.Random, width: int = 320, height: int = 240) -> bytes:
+    shift = rng.randint(0, 255)
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        for x in range(width):
+            noise = rng.randint(0, 24)
+            rows += bytes(((x + shift) % 256, (y * 255 // height + noise) % 256, (x + y + shift) % 256))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(bytes(rows), 6))
+        + chunk(b"IEND", b"")
+    )
+
+
+class CameraGenerator:
+    def __init__(self, rng: random.Random):
+        self.rng = rng
+
+    def next(self) -> float:
+        return float(len(make_png(self.rng)))
+
+
 GENERATORS = {
     "temperature": TemperatureGenerator,
     "humidity": HumidityGenerator,
     "light": LightGenerator,
+    "camera": CameraGenerator,
 }
 
 

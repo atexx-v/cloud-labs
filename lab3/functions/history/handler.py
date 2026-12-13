@@ -1,8 +1,9 @@
 import json
 import os
 from datetime import datetime, timezone
+from decimal import Decimal
 
-from common import db
+from common import blob, db, nosql
 from common.auth import is_authorized
 from common.http import response
 from common.validation import parse_utc
@@ -45,6 +46,35 @@ def parse_query(params: dict):
     return start, end, limit, errors
 
 
+def with_image(item: dict) -> dict:
+    bucket = os.environ.get("IMAGES_BUCKET")
+    if bucket and item.get("object_key"):
+        ttl = int(os.environ.get("IMAGE_URL_TTL", "600"))
+        item["image_url"] = blob.presign_download(bucket, item["object_key"], ttl)
+    return item
+
+
+def number(value):
+    return float(value) if isinstance(value, Decimal) else value
+
+
+def serialize_raw(item: dict) -> dict:
+    result = {
+        "sensor_id": item["sensor_id"],
+        "sensor_type": item["sensor_type"],
+        "measured_at": item["measured_at"],
+        "value": number(item["value"]),
+        "unit": item["unit"],
+        "location": {key: number(value) for key, value in item["location"].items()},
+        "received_at": item.get("received_at"),
+        "message_id": item.get("message_id"),
+        "source": "dynamodb",
+    }
+    if item.get("object_key"):
+        result["object_key"] = item["object_key"]
+    return result
+
+
 def serialize(row) -> dict:
     (sensor_id, sensor_type, measured_at, value, unit, raw_value, raw_unit, lat, lon,
      delta, is_anomaly, reason, object_key) = row
@@ -78,6 +108,15 @@ def handler(event, context):
     if errors:
         return response(400, {"errors": errors})
 
+    source = (event.get("queryStringParameters") or {}).get("source", "sql")
+    if source not in ("sql", "dynamodb"):
+        return response(400, {"errors": ["source: sql або dynamodb"]})
+    if source == "dynamodb":
+        if not nosql.enabled():
+            return response(400, {"errors": ["сховище DynamoDB не налаштоване"]})
+        items = nosql.query_history(sensor_id, start, end, limit)
+        return response(200, [with_image(serialize_raw(item)) for item in items])
+
     sql = f"SELECT {COLUMNS} FROM measurements WHERE sensor_id = %s"
     params = [sensor_id]
     if start:
@@ -90,4 +129,4 @@ def handler(event, context):
     params.append(limit)
 
     rows = db.run_query(sql, tuple(params))
-    return response(200, [serialize(row) for row in rows])
+    return response(200, [with_image(serialize(row)) for row in rows])

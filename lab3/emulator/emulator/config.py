@@ -3,10 +3,18 @@ import os
 from dataclasses import dataclass
 from typing import Mapping, Optional, Tuple
 
-SENSOR_TYPES = ("temperature", "humidity", "light")
-DEFAULT_UNITS = {"temperature": "C", "humidity": "%", "light": "lux"}
+SENSOR_TYPES = ("temperature", "humidity", "light", "camera")
+DEFAULT_UNITS = {"temperature": "C", "humidity": "%", "light": "lux", "camera": "bytes"}
 MIN_INTERVAL_MS = 20
 MAX_INTERVAL_MS = 100
+CAMERA_MIN_INTERVAL_MS = 10_000
+CAMERA_MAX_INTERVAL_MS = 30_000
+
+
+def interval_bounds(sensor_type: str):
+    if sensor_type == "camera":
+        return CAMERA_MIN_INTERVAL_MS, CAMERA_MAX_INTERVAL_MS
+    return MIN_INTERVAL_MS, MAX_INTERVAL_MS
 
 
 class ConfigError(ValueError):
@@ -27,6 +35,7 @@ class SensorConfig:
 class Config:
     url: str
     api_key: str
+    api_url: str
     duration_s: float
     stats_interval_s: float
     timeout_s: float
@@ -55,8 +64,9 @@ def parse_sensor(raw: Mapping) -> SensorConfig:
         interval_ms = int(raw["interval_ms"])
     except (TypeError, ValueError):
         raise ConfigError(f"{sensor_id}: interval_ms має бути цілим числом")
-    if not MIN_INTERVAL_MS <= interval_ms <= MAX_INTERVAL_MS:
-        raise ConfigError(f"{sensor_id}: interval_ms={interval_ms} поза діапазоном {MIN_INTERVAL_MS}-{MAX_INTERVAL_MS}")
+    low, high = interval_bounds(sensor_type)
+    if not low <= interval_ms <= high:
+        raise ConfigError(f"{sensor_id}: interval_ms={interval_ms} поза діапазоном {low}-{high}")
     try:
         lat = float(raw.get("lat", 0.0))
         lon = float(raw.get("lon", 0.0))
@@ -103,9 +113,12 @@ def load_config(path: Optional[str] = None, env: Optional[Mapping[str, str]] = N
     if len(ids) != len(set(ids)):
         raise ConfigError("sensor_id мають бути унікальними")
 
+    api_url = env.get("EMULATOR_API_URL") or raw.get("api_url") or url.rsplit("/measurements", 1)[0]
+
     return Config(
         url=url,
         api_key=api_key,
+        api_url=api_url.rstrip("/"),
         duration_s=number("duration_s", "EMULATOR_DURATION_S", 300),
         stats_interval_s=number("stats_interval_s", "EMULATOR_STATS_INTERVAL_S", 5),
         timeout_s=number("timeout_s", "EMULATOR_TIMEOUT_S", 5),

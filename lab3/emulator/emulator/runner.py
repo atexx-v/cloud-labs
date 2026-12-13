@@ -9,7 +9,7 @@ from typing import Callable, Dict, Optional
 import requests
 
 from .config import Config, SensorConfig
-from .generators import make_generator
+from .generators import make_generator, make_png
 
 log = logging.getLogger("emulator")
 
@@ -96,7 +96,61 @@ class Sender:
             self.stats.record(sensor_id, ok)
 
 
+def camera_cycle(sensor: SensorConfig, sender: Sender, rng: random.Random) -> None:
+    config = sender.config
+    session = sender.session()
+    ok = False
+    try:
+        image = make_png(rng)
+        response = session.post(
+            f"{config.api_url}/sensors/{sensor.sensor_id}/upload-url",
+            json={"content_type": "image/png"},
+            headers={"x-api-key": config.api_key},
+            timeout=config.timeout_s,
+        )
+        if response.status_code != 200:
+            log.debug("%s: upload-url %s %s", sensor.sensor_id, response.status_code, response.text[:200])
+            return
+        grant = response.json()
+        uploaded = session.post(
+            grant["url"],
+            data=grant["fields"],
+            files={"file": (grant["object_key"], image, "image/png")},
+            timeout=config.timeout_s * 3,
+        )
+        if uploaded.status_code not in (200, 201, 204):
+            log.debug("%s: завантаження %s %s", sensor.sensor_id, uploaded.status_code, uploaded.text[:200])
+            return
+        payload = build_payload(sensor, float(len(image)))
+        payload["object_key"] = grant["object_key"]
+        sent = session.post(config.url, json=payload, headers={"x-api-key": config.api_key}, timeout=config.timeout_s)
+        ok = sent.status_code == 202
+        if not ok:
+            log.debug("%s: відповідь %s %s", sensor.sensor_id, sent.status_code, sent.text[:200])
+    except (requests.RequestException, KeyError, ValueError) as exc:
+        log.debug("%s: помилка циклу камери %s", sensor.sensor_id, exc)
+    finally:
+        sender.stats.record(sensor.sensor_id, ok)
+
+
+def camera_loop(sensor: SensorConfig, sender: Sender, stop: threading.Event, seed: Optional[int]) -> None:
+    rng = random.Random(seed)
+    interval = sensor.interval_ms / 1000
+    next_at = time.monotonic()
+    while not stop.is_set():
+        camera_cycle(sensor, sender, rng)
+        next_at += interval
+        delay = next_at - time.monotonic()
+        if delay > 0:
+            stop.wait(delay)
+        else:
+            next_at = time.monotonic()
+
+
 def sensor_loop(sensor: SensorConfig, sender: Sender, executor: ThreadPoolExecutor, stop: threading.Event, seed: Optional[int]) -> None:
+    if sensor.sensor_type == "camera":
+        camera_loop(sensor, sender, stop, seed)
+        return
     generator = make_generator(sensor.sensor_type, random.Random(seed))
     interval = sensor.interval_ms / 1000
     next_at = time.monotonic()

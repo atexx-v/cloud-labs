@@ -102,3 +102,82 @@ def test_unreachable_receiver_counts_errors():
     sent, errors = stats.totals()
     assert sent == 0
     assert errors > 0
+
+
+def test_camera_interval_range():
+    from emulator.config import ConfigError, parse_sensor
+
+    assert parse_sensor({"sensor_id": "cam-01", "sensor_type": "camera", "interval_ms": 10000}).unit == "bytes"
+    for bad in (50, 9999, 30001):
+        with pytest.raises(ConfigError):
+            parse_sensor({"sensor_id": "cam-01", "sensor_type": "camera", "interval_ms": bad})
+
+
+def test_png_generator_is_valid_and_under_one_megabyte():
+    import random
+    import struct
+
+    from emulator.generators import make_png
+
+    data = make_png(random.Random(1))
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and 0 < len(data) < 1_048_576
+    assert struct.unpack(">II", data[16:24]) == (320, 240)
+
+
+def test_camera_cycle_uploads_then_reports():
+    import random
+
+    from emulator.config import Config, SensorConfig
+    from emulator.runner import Sender, Stats, camera_cycle
+
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, status, payload=None):
+            self.status_code = status
+            self._payload = payload or {}
+            self.text = ""
+
+        def json(self):
+            return self._payload
+
+    class FakeSession:
+        def post(self, url, **kwargs):
+            calls.append((url, kwargs))
+            if url.endswith("/upload-url"):
+                return FakeResponse(200, {"url": "https://bucket.example/", "fields": {"key": "cam-01/a.png"}, "object_key": "cam-01/a.png"})
+            if url == "https://bucket.example/":
+                return FakeResponse(204)
+            return FakeResponse(202, {"message_id": "m"})
+
+    sensor = SensorConfig("cam-01", "camera", 10000, "bytes", 49.8, 24.0)
+    config = Config("https://api.example/measurements", "k", "https://api.example", 10, 5, 5, 4, (sensor,))
+    stats = Stats(["cam-01"])
+    sender = Sender(config, stats, FakeSession)
+    camera_cycle(sensor, sender, random.Random(1))
+
+    assert [call[0] for call in calls] == ["https://api.example/sensors/cam-01/upload-url", "https://bucket.example/", "https://api.example/measurements"]
+    payload = calls[2][1]["json"]
+    assert payload["sensor_type"] == "camera" and payload["object_key"] == "cam-01/a.png" and payload["value"] > 0
+    assert stats.totals() == (1, 0)
+
+
+def test_camera_cycle_counts_error_when_upload_fails():
+    import random
+
+    from emulator.config import Config, SensorConfig
+    from emulator.runner import Sender, Stats, camera_cycle
+
+    class FakeResponse:
+        status_code = 500
+        text = "boom"
+
+    class FakeSession:
+        def post(self, url, **kwargs):
+            return FakeResponse()
+
+    sensor = SensorConfig("cam-01", "camera", 10000, "bytes", 49.8, 24.0)
+    config = Config("https://api.example/measurements", "k", "https://api.example", 10, 5, 5, 4, (sensor,))
+    stats = Stats(["cam-01"])
+    camera_cycle(sensor, Sender(config, stats, FakeSession), random.Random(1))
+    assert stats.totals() == (0, 1)
