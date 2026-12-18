@@ -22,6 +22,5 @@ for dir in "$ROOT"/functions/*/; do
   fi
 
   find "$OUT/$name" -name "__pycache__" -type d -prune -exec rm -rf {} +
-  find "$OUT/$name" -name "*.dist-info" -type d -prune -exec rm -rf {} +
   echo "зібрано $name"
 done
