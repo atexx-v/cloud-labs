@@ -11,7 +11,7 @@ KEY="$(terraform -chdir="$TF" output -raw api_key)"
 PYTHON="${PYTHON:-python3}"
 
 echo "== емулятор, $DURATION с =="
-(cd "$ROOT/emulator" && EMULATOR_URL="$URL" EMULATOR_API_KEY="$KEY" EMULATOR_DURATION_S="$DURATION" "$PYTHON" -m emulator)
+(cd "$ROOT/emulator" && EMULATOR_URL="$URL" EMULATOR_API_KEY="$KEY" EMULATOR_DURATION_S="$DURATION" "$PYTHON" -m emulator) || true
 
 echo
 echo "== чекаємо, поки черга спорожніє =="

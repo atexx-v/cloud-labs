@@ -40,7 +40,7 @@ variable "processor_batch_size" {
 
 variable "processor_max_concurrency" {
   type    = number
-  default = 5
+  default = 2
 }
 
 variable "history_default_limit" {
